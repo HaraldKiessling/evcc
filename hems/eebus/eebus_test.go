@@ -2,6 +2,7 @@ package eebus
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -532,5 +533,48 @@ func TestRunAborts(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Run did not return on cancelled context")
+	}
+}
+
+// TestMinPower verifies that LPC limits below the minimum are raised to it, so a 0W
+// limit dims instead of reading as unlimited.
+func TestMinPower(t *testing.T) {
+	for _, tc := range []struct {
+		limit, expected float64
+	}{
+		{0, 4200},
+		{3000, 4200},
+		{4200, 4200},
+		{6000, 6000},
+	} {
+		c := newTestEEBus(t)
+		c.minPower = 4200
+		c.updateHeartbeat()
+
+		c.mux.Lock()
+		c.setConsumptionLimitData(ucapi.LoadLimit{Value: tc.limit, IsActive: true})
+		c.mux.Unlock()
+
+		require.NoError(t, c.run())
+		assertConsumptionLimit(t, c, tc.expected)
+		assert.Equal(t, new(true), hems.Dimmed(c), "limit %.0fW", tc.limit)
+	}
+}
+
+// TestMinPower_InactiveLimit verifies that a released limit is not raised.
+func TestMinPower_InactiveLimit(t *testing.T) {
+	c := newTestEEBus(t)
+	c.minPower = 4200
+
+	c.mux.Lock()
+	c.setConsumptionLimitData(ucapi.LoadLimit{Value: 0, IsActive: false})
+	c.mux.Unlock()
+
+	assert.Equal(t, 0.0, c.consumptionLimit.Value)
+}
+
+func TestInvalidMinPower(t *testing.T) {
+	for _, v := range []float64{-1, math.NaN(), math.Inf(1)} {
+		assert.Error(t, Limits{MinPower: v}.validate())
 	}
 }

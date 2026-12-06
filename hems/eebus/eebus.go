@@ -50,6 +50,7 @@ type EEBus struct {
 	productionLimitActivated *time.Time      // nil until first connected, then always set
 	failsafeProductionLimit  *float64        // feed-in limit (NOT production despite its name)
 	productionNominalMax     float64
+	minPower                 float64 // LPC limits below are raised to it
 
 	heartbeat         *util.Value[struct{}]
 	heartbeatReturned time.Time // heartbeat resumed while in failsafe
@@ -71,6 +72,9 @@ type Limits struct {
 	FailsafeProductionActivePowerLimit *float64
 
 	FailsafeDurationMinimum time.Duration
+
+	// MinPower is the lowest consumption limit applied, §14a EnWG guarantees 4.2kW
+	MinPower float64
 }
 
 // invalidLimit reports whether a limit stated as positive watts is negative or not finite
@@ -89,6 +93,8 @@ func (l Limits) validate() error {
 		return fmt.Errorf("invalid productionnominalmax: %.0fW", l.ProductionNominalMax)
 	case l.FailsafeProductionActivePowerLimit != nil && invalidLimit(*l.FailsafeProductionActivePowerLimit):
 		return fmt.Errorf("invalid failsafeproductionactivepowerlimit: %.0fW", *l.FailsafeProductionActivePowerLimit)
+	case invalidLimit(l.MinPower):
+		return fmt.Errorf("invalid minpower: %.0fW", l.MinPower)
 	}
 	return nil
 }
@@ -103,6 +109,7 @@ func NewFromConfig(ctx context.Context, other map[string]any, site site.API) (*E
 	}{
 		Limits: Limits{
 			FailsafeDurationMinimum: 2 * time.Hour,
+			MinPower:                4200,
 		},
 		Interval: 10 * time.Second,
 	}
@@ -144,6 +151,7 @@ func NewEEBus(ctx context.Context, ski string, limits Limits, passthrough func(b
 		failsafeConsumptionLimit: limits.FailsafeConsumptionActivePowerLimit,
 		failsafeProductionLimit:  limits.FailsafeProductionActivePowerLimit,
 		productionNominalMax:     limits.ProductionNominalMax,
+		minPower:                 limits.MinPower,
 	}
 
 	if err := inst.RegisterDevice(ski, "", c); err != nil {

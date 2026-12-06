@@ -125,6 +125,12 @@ func (c *EEBus) UseCaseEvent(_ spineapi.DeviceRemoteInterface, entity spineapi.E
 // already-active limit must restart the clock run() measures the duration against.
 // Caller holds the mutex.
 func (c *EEBus) setConsumptionLimitData(limit ucapi.LoadLimit) {
+	// a limit of 0W would read as unlimited downstream
+	if limit.IsActive && limit.Value < c.minPower {
+		c.log.WARN.Printf("CS LPC ConsumptionLimit: %.0fW below minimum, applying %.0fW", limit.Value, c.minPower)
+		limit.Value = c.minPower
+	}
+
 	c.consumptionLimit = limit
 	c.limitWritten()
 

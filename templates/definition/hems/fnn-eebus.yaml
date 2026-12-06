@@ -29,6 +29,17 @@ params:
     help:
       en: Failsafe minimum consumption power (Pmin) for controllable loads applied when the heartbeat from the control box is lost; it is overwritten by the control box once it transmits its own failsafe values.
       de: Verbleibende Mindestbezugsleistung (Pmin) für steuerbare Verbrauchseinrichtungen, die bei ausbleibendem Heartbeat der Steuerbox angewendet wird. Dies ist die per GZF berechnete Mindestbezugsleistung nach BK6-22-300; wird von der Steuerbox überschrieben, sobald diese eigene Failsafe-Werte überträgt.
+  - name: minpower
+    type: float
+    unit: W
+    default: 4200
+    advanced: true
+    description:
+      en: Minimum consumption limit
+      de: Mindest-Bezugsgrenze
+    help:
+      en: Consumption limits from the control box below this value are raised to it. § 14a EnWG guarantees 4.2 kW.
+      de: Bezugsgrenzen der Steuerbox unterhalb dieses Werts werden auf ihn angehoben. § 14a EnWG garantiert 4,2 kW.
   - name: productionnominalmax
     type: float
     unit: Wp
@@ -80,6 +91,7 @@ render: |
   ski: {{ .ski }}
   contractualconsumptionnominalmax: {{ .consumptionnominalmax }}
   failsafeconsumptionactivepowerlimit: {{ .failsafeconsumptionpower }}
+  minpower: {{ .minpower }}
   productionnominalmax: {{ .productionnominalmax }}
   failsafeproductionactivepowerlimit: {{ .failsafeproductionpower }}
   failsafedurationminimum: {{ .failsafeduration }}
