@@ -337,7 +337,8 @@ func (c *EEBus) updateFailsafeConsumptionActivePowerLimit() {
 	c.mux.Lock()
 	defer c.mux.Unlock()
 
-	c.failsafeConsumptionLimit = limit
+	// unlike a configured 0W, a written 0W is an active failsafe limit
+	c.failsafeConsumptionLimit = new(limit)
 }
 
 func (c *EEBus) updateFailsafeProductionActivePowerLimit() {

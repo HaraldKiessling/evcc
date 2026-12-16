@@ -52,7 +52,7 @@ func TestRemoteLimitsWithInvalidSign(t *testing.T) {
 
 	lpc.EXPECT().FailsafeConsumptionActivePowerLimit().Return(-1000, true, nil).Once()
 	c.updateFailsafeConsumptionActivePowerLimit()
-	assert.Equal(t, testFailsafeConsumption, c.failsafeConsumptionLimit)
+	assert.Equal(t, testFailsafeConsumption, *c.failsafeConsumptionLimit)
 
 	lpp.EXPECT().FailsafeProductionActivePowerLimit().Return(-1000, true, nil).Once()
 	c.updateFailsafeProductionActivePowerLimit()

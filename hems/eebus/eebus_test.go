@@ -49,7 +49,7 @@ func newTestEEBus(t *testing.T) *EEBus {
 	lpp := mocks.NewCsLPPInterface(t)
 	lpp.EXPECT().SetProductionLimit(mock.Anything).Return(nil).Maybe()
 
-	failsafeProduction := testFailsafeProduction
+	failsafeConsumption, failsafeProduction := testFailsafeConsumption, testFailsafeProduction
 	return &EEBus{
 		cs:                       &eebus.ControllableSystem{CsLPCInterface: lpc, CsLPPInterface: lpp},
 		ctx:                      t.Context(),
@@ -59,7 +59,7 @@ func newTestEEBus(t *testing.T) *EEBus {
 		Connector:                eebus.NewConnector(),
 		heartbeat:                util.NewValue[struct{}](time.Hour),
 		started:                  true, // operating, the init tests reset it
-		failsafeConsumptionLimit: testFailsafeConsumption,
+		failsafeConsumptionLimit: &failsafeConsumption,
 		failsafeProductionLimit:  &failsafeProduction,
 		failsafeDuration:         testFailsafeDuration,
 		productionNominalMax:     testProductionNominal,
@@ -569,4 +569,43 @@ func TestRun_ZeroConsumptionLimit(t *testing.T) {
 	require.NotNil(t, c.Dimmed())
 	assert.False(t, *c.Dimmed())
 	assert.Equal(t, []bool{true, false}, dims)
+}
+
+// TestFailsafe_ZeroConsumptionLimit verifies that a 0W failsafe limit written by the
+// Energy Guard is applied as an active limit in failsafe, while an unconfigured
+// failsafe limit (a configured 0W) leaves consumption unlimited.
+func TestFailsafe_ZeroConsumptionLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		written *float64
+		dimmed  bool
+	}{
+		{name: "written 0W", written: new(0.0), dimmed: true},
+		{name: "not configured", dimmed: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newTestEEBus(t)
+			c.failsafeConsumptionLimit = nil
+
+			if tc.written != nil {
+				lpc := mocks.NewCsLPCInterface(t)
+				lpc.EXPECT().SetConsumptionLimit(mock.Anything).Return(nil).Maybe()
+				lpc.EXPECT().FailsafeConsumptionActivePowerLimit().Return(*tc.written, true, nil).Once()
+				c.cs.CsLPCInterface = lpc
+				c.updateFailsafeConsumptionActivePowerLimit()
+			}
+
+			var dims []bool
+			c.passthrough = func(dim bool) error { dims = append(dims, dim); return nil }
+
+			// heartbeat missing, enter failsafe
+			require.NoError(t, c.run())
+			require.Equal(t, StatusFailsafe, c.status)
+
+			require.NotNil(t, c.Dimmed())
+			assert.Equal(t, tc.dimmed, *c.Dimmed())
+			assertConsumptionLimit(t, c, 0)
+			assert.Equal(t, []bool{tc.dimmed}, dims)
+		})
+	}
 }
