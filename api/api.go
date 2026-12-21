@@ -308,7 +308,7 @@ type Circuit interface {
 	SetPeakLimiter(peak, slot ConsumptionLimiter)
 	HasMeter() bool
 	GetMaxPower() float64
-	EffectiveMaxPower() float64
+	EffectiveMaxPower() *float64 // nil = unlimited
 	GetMaxCurrent() float64
 	SetMaxPower(float64)
 	SetMaxCurrent(float64)
@@ -324,10 +324,11 @@ type ConsumptionLimiter interface {
 
 // HEMS exposes the runtime state of the home energy management system.
 type HEMS interface {
-	ConsumptionLimiter
 	SetUpdated(func())
-	CurtailedPercent() *int       // allowed feed-in percent of nominal production power (0..100), nil = no statement
-	MaxProductionPower() *float64 // nil = limiting undefined, else active limit
+	CurtailedPercent() *int        // allowed feed-in percent of nominal production power (0..100), nil = no statement
+	MaxProductionPower() *float64  // nil = limiting undefined, else active limit
+	Dimmed() *bool                 // consumption limit active, nil = no statement
+	MaxConsumptionPower() *float64 // consumption limit while dimmed (0 = 0W), nil = not dimmed or no statement
 }
 
 // Redactor is an interface to redact sensitive data

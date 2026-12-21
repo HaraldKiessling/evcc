@@ -66,8 +66,8 @@ func circuitMaxPower(circuit api.Circuit) float64 {
 func circuitChainMaxPower(circuit api.Circuit) float64 {
 	var res float64
 	for c := circuit; c != nil; c = c.GetParent() {
-		if p := c.EffectiveMaxPower(); p > 0 && (res == 0 || p < res) {
-			res = p
+		if p := c.EffectiveMaxPower(); p != nil && *p > 0 && (res == 0 || *p < res) {
+			res = *p
 		}
 	}
 	return res

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/evcc-io/evcc/api"
+	"github.com/evcc-io/evcc/hems/hems"
 	"github.com/evcc-io/evcc/plugin"
 	"github.com/evcc-io/evcc/util"
 	"github.com/evcc-io/evcc/util/config"
@@ -123,7 +124,7 @@ func New(log *util.Logger, title string, maxCurrent, maxPower float64, meter api
 		timeout:    timeout,
 	}
 
-	if maxPower == 0 {
+	if maxPower <= 0 {
 		c.log.DEBUG.Printf("validation of max power disabled")
 	}
 
@@ -205,11 +206,11 @@ func (c *Circuit) GetMaxPower() float64 {
 }
 
 // EffectiveMaxPower returns the configured max power clamped by the HEMS
-// consumption limit and the grid import peak target. Only the root circuit
-// applies these clamps; non-root callers walk up the parent chain via ValidatePower.
-func (c *Circuit) EffectiveMaxPower() float64 {
+// consumption limit and the grid import peak target, nil if unlimited. Only the root
+// circuit applies these clamps; non-root callers walk up the parent chain via ValidatePower.
+func (c *Circuit) EffectiveMaxPower() *float64 {
 	c.mu.RLock()
-	limiters := []api.ConsumptionLimiter{c.hems, c.peak}
+	limiters := []api.ConsumptionLimiter{c.peak}
 	c.mu.RUnlock()
 
 	return c.limitedMaxPower(limiters)
@@ -217,25 +218,38 @@ func (c *Circuit) EffectiveMaxPower() float64 {
 
 // validateMaxPower returns the effective max power further capped by the running slot's budget.
 // The budget only applies to load management, planning keeps the steady EffectiveMaxPower.
-func (c *Circuit) validateMaxPower() float64 {
+func (c *Circuit) validateMaxPower() *float64 {
 	c.mu.RLock()
-	limiters := []api.ConsumptionLimiter{c.hems, c.peak, c.slot}
+	limiters := []api.ConsumptionLimiter{c.peak, c.slot}
 	c.mu.RUnlock()
 
 	return c.limitedMaxPower(limiters)
 }
 
-// limitedMaxPower returns the configured max power clamped by the limiters
-func (c *Circuit) limitedMaxPower(limiters []api.ConsumptionLimiter) float64 {
-	res := c.GetMaxPower()
+// limitedMaxPower returns the configured max power clamped by the HEMS consumption limit
+// while dimmed (0W included) and by the limiters (0 = none), nil if unlimited
+func (c *Circuit) limitedMaxPower(limiters []api.ConsumptionLimiter) *float64 {
+	var res *float64
+	if maxPower := c.GetMaxPower(); maxPower > 0 {
+		res = &maxPower
+	}
 
-	// unconfigured max power or limit means unlimited
+	c.mu.RLock()
+	h := c.hems
+	c.mu.RUnlock()
+
+	if dimmed := hems.Dimmed(h); dimmed != nil && *dimmed {
+		if limit := h.MaxConsumptionPower(); limit != nil && (res == nil || *limit < *res) {
+			res = new(*limit)
+		}
+	}
+
 	for _, l := range limiters {
 		if l == nil {
 			continue
 		}
-		if limit := l.MaxConsumptionPower(); limit != nil && *limit > 0 && (res <= 0 || *limit < res) {
-			res = *limit
+		if limit := l.MaxConsumptionPower(); limit != nil && *limit > 0 && (res == nil || *limit < *res) {
+			res = new(*limit)
 		}
 	}
 
@@ -400,7 +414,8 @@ func (c *Circuit) GetMaxPhaseCurrent() float64 {
 
 // ValidatePower validates power request
 func (c *Circuit) ValidatePower(old, new float64) float64 {
-	if maxPower := c.validateMaxPower(); maxPower != 0 {
+	if limit := c.validateMaxPower(); limit != nil {
+		maxPower := *limit
 		delta := max(0, new-old)
 		potential := maxPower - c.power
 

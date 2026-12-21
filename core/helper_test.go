@@ -17,7 +17,11 @@ func TestCircuitChainMaxPower(t *testing.T) {
 		var parent api.Circuit
 		for _, limit := range slices.Backward(limits) {
 			c := api.NewMockCircuit(ctrl)
-			c.EXPECT().EffectiveMaxPower().Return(limit).AnyTimes()
+			var p *float64
+			if limit > 0 {
+				p = new(limit)
+			}
+			c.EXPECT().EffectiveMaxPower().Return(p).AnyTimes()
 			c.EXPECT().GetParent().Return(parent).AnyTimes()
 			parent = c
 		}
