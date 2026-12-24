@@ -52,7 +52,8 @@ type EEBusOHPCF struct {
 	dimmedState bool    // last limit written, re-stated on reconnect
 	dimLimit    float64
 
-	connector *eebus.Connector
+	connector   *eebus.Connector
+	hasUseCases func() bool // reports whether the remote announced any use case
 }
 
 // errNotConnected is returned whenever the compressor entity is not (yet) available.
@@ -105,6 +106,9 @@ func NewEEBusOHPCF(ctx context.Context, embed *embed, ski, ip string, reboost ti
 		ctx:       ctx,
 		reboost:   reboost,
 		dimPower:  dimPower,
+		hasUseCases: func() bool {
+			return inst.HasUseCases(ski)
+		},
 	}
 
 	if !disablePowerLimiter {
@@ -126,23 +130,42 @@ func NewEEBusOHPCF(ctx context.Context, embed *embed, ski, ip string, reboost ti
 		return nil, err
 	}
 
-	// a device without OHPCF never announces a compressor and would error on
-	// every cycle instead of failing here (#33461)
 	if _, ok := c.connectedCompressor(); !ok {
-		// a remote that stays silent is not the same as one without OHPCF
-		err := errors.New("remote did not announce any use cases")
-		if inst.HasUseCases(ski) {
-			err = fmt.Errorf("missing use case: %s", model.UseCaseNameTypeOptimizationOfSelfConsumptionByHeatPumpCompressorFlexibility)
+		if err := missingCompressorError(c.hasUseCases()); err != nil {
+			inst.ReleaseDevice(ski, c)
+			return nil, err
 		}
 
-		inst.ReleaseDevice(ski, c)
-		return nil, err
+		c.log.WARN.Println("remote did not announce any use cases yet, waiting")
 	}
 
 	// release device when context is cancelled (e.g. UI config validation)
 	context.AfterFunc(ctx, func() { inst.ReleaseDevice(ski, c) })
 
 	return c, nil
+}
+
+// missingCompressorError decides about a compressor missing after setup.
+// A device without OHPCF never announces a compressor and would error on
+// every cycle instead of failing here (#33461). A remote that stays silent
+// is not the same as one without OHPCF: its use cases may still arrive, so
+// it must not fail setup and with it the whole site.
+func missingCompressorError(hasUseCases bool) error {
+	if hasUseCases {
+		return fmt.Errorf("missing use case: %s", model.UseCaseNameTypeOptimizationOfSelfConsumptionByHeatPumpCompressorFlexibility)
+	}
+	return nil
+}
+
+// notConnectedError tells a remote that announced its use cases late but
+// without OHPCF apart from one that is not (yet) connected
+func (c *EEBusOHPCF) notConnectedError() error {
+	if c.hasUseCases != nil {
+		if err := missingCompressorError(c.hasUseCases()); err != nil {
+			return fmt.Errorf("%w: %w", errNotConnected, err)
+		}
+	}
+	return errNotConnected
 }
 
 // Capability implements api.Capable. LPC may be announced after OHPCF setup.
@@ -317,7 +340,7 @@ var _ api.Charger = (*EEBusOHPCF)(nil)
 func (c *EEBusOHPCF) Status() (api.ChargeStatus, error) {
 	entity, ok := c.connectedCompressor()
 	if !ok {
-		return api.StatusNone, errNotConnected
+		return api.StatusNone, c.notConnectedError()
 	}
 
 	state, err := c.cem.OHPCF.PowerConsumptionProcessState(entity)

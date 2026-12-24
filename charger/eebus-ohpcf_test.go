@@ -225,3 +225,59 @@ func TestOHPCFDisableAbortsScheduled(t *testing.T) {
 	require.NoError(t, c.Enable(false))
 	assert.Equal(t, ucapi.CompressorPowerConsumptionStateStopped, peer.state)
 }
+
+// ohpcfListed is an OHPCF use case that lists the given remote entity
+type ohpcfListed struct {
+	ucapi.CemOHPCFInterface
+	entity spineapi.EntityRemoteInterface
+	state  ucapi.CompressorPowerConsumptionStateType
+}
+
+func (u ohpcfListed) RemoteEntitiesScenarios() []eebusapi.RemoteEntityScenarios {
+	return []eebusapi.RemoteEntityScenarios{{Entity: u.entity}}
+}
+
+func (u ohpcfListed) PowerConsumptionProcessState(spineapi.EntityRemoteInterface) (ucapi.CompressorPowerConsumptionStateType, error) {
+	return u.state, nil
+}
+
+// only a remote that announced use cases without OHPCF fails setup (#33461),
+// a silent remote must not fail setup and with it the whole site (#35813)
+func TestOHPCFMissingCompressorError(t *testing.T) {
+	require.NoError(t, missingCompressorError(false), "silent remote")
+	require.ErrorContains(t, missingCompressorError(true), "missing use case")
+}
+
+// a compressor announced after setup makes the charger usable
+func TestOHPCFCompressorAnnouncedAfterSetup(t *testing.T) {
+	entity := spinemocks.NewEntityRemoteInterface(t)
+	c := &EEBusOHPCF{
+		cem:       &eebus.CustomerEnergyManagement{OHPCF: ohpcfListed{entity: entity, state: ucapi.CompressorPowerConsumptionStateRunning}},
+		connector: eebus.NewConnector(),
+	}
+
+	_, err := c.Status()
+	require.ErrorIs(t, err, errNotConnected)
+
+	c.UseCaseEvent(nil, entity, ohpcf.UseCaseSupportUpdate)
+
+	status, err := c.Status()
+	require.NoError(t, err)
+	assert.Equal(t, api.StatusC, status)
+}
+
+// a remote that announces its use cases after setup but without OHPCF
+// states the missing use case instead of only "not connected" (#33461)
+func TestOHPCFLateUseCasesWithoutCompressor(t *testing.T) {
+	var announced bool
+	c := &EEBusOHPCF{hasUseCases: func() bool { return announced }}
+
+	_, err := c.Status()
+	require.ErrorIs(t, err, errNotConnected)
+	assert.NotContains(t, err.Error(), "missing use case")
+
+	announced = true
+	_, err = c.Status()
+	require.ErrorIs(t, err, errNotConnected)
+	assert.ErrorContains(t, err, "missing use case")
+}
